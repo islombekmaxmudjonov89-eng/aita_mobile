@@ -1,18 +1,20 @@
 import hashlib, os, secrets, sqlite3, string, threading, time
 from urllib.parse import urlencode
 import numpy as np
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, make_response
 from PIL import Image, ImageOps
 import engine
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-env_file = os.path.join(HERE, '.env')   # faqat lokal uchun; serverda env variable ishlatiladi
-if os.path.exists(env_file):
-    with open(env_file, encoding='utf-8') as f:
+env_path = os.path.join(HERE, '.env')
+if os.path.exists(env_path):
+    with open(env_path, encoding='utf-8') as f:
         for line in f:
             k, eq, v = line.strip().partition('=')
-            if eq: os.environ.setdefault(k, v)
+            if eq:
+                os.environ.setdefault(k, v)
 ENV = os.environ.get
+
 WEB_DAY, TRIAL_MAX, TRIAL_DAYS = 200, 300, 30   # rasm / kun
 PLANS = {'oy': (15000, 30), 'yil': (150000, 365), 'web_oy': (5000, 30), 'web_yil': (45000, 365)}  # so'm, kun
 LABELS = open(os.path.join(HERE, 'labels.txt'), encoding='utf-8').read().splitlines()
@@ -34,6 +36,32 @@ def new_key():
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 8 * 1024 * 1024
 def fail(msg, code): return jsonify(error=msg), code
+
+ALLOWED_ORIGINS = {
+    'https://aitamobile.vercel.app',
+}
+
+@app.before_request
+def handle_preflight():
+    if request.method == 'OPTIONS':
+        origin = request.headers.get('Origin', '')
+        res = make_response('', 204)
+        if origin in ALLOWED_ORIGINS:
+            res.headers['Access-Control-Allow-Origin'] = origin
+            res.headers['Access-Control-Allow-Credentials'] = 'true'
+            res.headers['Access-Control-Allow-Methods'] = 'GET,POST,OPTIONS'
+            res.headers['Access-Control-Allow-Headers'] = 'Content-Type,X-API-Key'
+            res.headers['Vary'] = 'Origin'
+        return res
+
+@app.after_request
+def add_cors_headers(res):
+    origin = request.headers.get('Origin', '')
+    if origin in ALLOWED_ORIGINS:
+        res.headers['Access-Control-Allow-Origin'] = origin
+        res.headers['Access-Control-Allow-Credentials'] = 'true'
+        res.headers['Vary'] = 'Origin'
+    return res
 
 if ENV('RAILWAY_ENVIRONMENT_ID'):   # Railway proksisi ortida haqiqiy IP X-Real-IP da
     inner = app.wsgi_app
@@ -184,4 +212,4 @@ def click(step):
     return reply(0)
 
 if __name__ == '__main__':
-    app.run('0.0.0.0', int(ENV('PORT') or 5000))
+    app.run('0.0.0.0', int(ENV('PORT', 5000)))
