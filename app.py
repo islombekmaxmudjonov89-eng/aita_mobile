@@ -63,7 +63,13 @@ def add_cors_headers(res):
         res.headers['Vary'] = 'Origin'
     return res
 
-if ENV('PROXY') == '1':   # tunnel yoki nginx ortida haqiqiy IP
+if ENV('RAILWAY_ENVIRONMENT_ID'):   # Railway proksisi ortida haqiqiy IP X-Real-IP da
+    inner = app.wsgi_app
+    def real_ip(environ, start_response):
+        environ['REMOTE_ADDR'] = environ.get('HTTP_X_REAL_IP') or environ.get('REMOTE_ADDR')
+        return inner(environ, start_response)
+    app.wsgi_app = real_ip
+elif ENV('PROXY') == '1':   # tunnel yoki nginx ortida haqiqiy IP
     from werkzeug.middleware.proxy_fix import ProxyFix
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1)
 
@@ -80,7 +86,13 @@ def used(day, key):
 
 @app.get('/')
 def home():
-    return jsonify(service='AITA API', status='ok')
+    if os.path.isfile(os.path.join(app.static_folder, 'index.html')):
+        res = app.send_static_file('index.html')
+    else:
+        res = jsonify(status='ok', service='AITA API')
+    if not web_id():
+        res.set_cookie('aita', 'WEB-' + secrets.token_urlsafe(24), max_age=63072000, httponly=True, samesite='Lax')
+    return res
 
 @app.get('/api/me')
 def me():
@@ -151,8 +163,10 @@ def order():
     with lock:
         oid = db.execute('insert into orders(token,plan,amount,key,status) values(?,?,?,?,?)',
                          (token, data['plan'], amount, old, 'new')).lastrowid
+    domain = ENV('RAILWAY_PUBLIC_DOMAIN')
+    base = ENV('BASE_URL') or ('https://' + domain if domain else request.host_url)
     url = 'https://my.click.uz/services/pay?' + urlencode(dict(service_id=ENV('CLICK_SERVICE_ID'),
-        merchant_id=ENV('CLICK_MERCHANT_ID'), amount=amount, transaction_param=oid, return_url=ENV('BASE_URL')))
+        merchant_id=ENV('CLICK_MERCHANT_ID'), amount=amount, transaction_param=oid, return_url=base))
     return jsonify(id=oid, token=token, url=url)
 
 @app.get('/api/order/<int:oid>')
