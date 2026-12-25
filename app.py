@@ -6,9 +6,12 @@ from PIL import Image, ImageOps
 import engine
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-for line in open(os.path.join(HERE, '.env')):
-    k, eq, v = line.strip().partition('=')
-    if eq: os.environ.setdefault(k, v)
+env_file = os.path.join(HERE, '.env')   # faqat lokal uchun; serverda env variable ishlatiladi
+if os.path.exists(env_file):
+    with open(env_file, encoding='utf-8') as f:
+        for line in f:
+            k, eq, v = line.strip().partition('=')
+            if eq: os.environ.setdefault(k, v)
 ENV = os.environ.get
 WEB_DAY, TRIAL_MAX, TRIAL_DAYS = 200, 300, 30   # rasm / kun
 PLANS = {'oy': (15000, 30), 'yil': (150000, 365), 'web_oy': (5000, 30), 'web_yil': (45000, 365)}  # so'm, kun
@@ -32,7 +35,13 @@ app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 8 * 1024 * 1024
 def fail(msg, code): return jsonify(error=msg), code
 
-if ENV('PROXY') == '1':   # tunnel yoki nginx ortida haqiqiy IP
+if ENV('RAILWAY_ENVIRONMENT_ID'):   # Railway proksisi ortida haqiqiy IP X-Real-IP da
+    inner = app.wsgi_app
+    def real_ip(environ, start_response):
+        environ['REMOTE_ADDR'] = environ.get('HTTP_X_REAL_IP') or environ.get('REMOTE_ADDR')
+        return inner(environ, start_response)
+    app.wsgi_app = real_ip
+elif ENV('PROXY') == '1':   # tunnel yoki nginx ortida haqiqiy IP
     from werkzeug.middleware.proxy_fix import ProxyFix
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1)
 
@@ -46,7 +55,10 @@ def used(day, key):
 
 @app.get('/')
 def home():
-    res = app.send_static_file('index.html')
+    if os.path.isfile(os.path.join(app.static_folder, 'index.html')):
+        res = app.send_static_file('index.html')
+    else:
+        res = jsonify(status='ok', service='AITA API')
     if not web_id():
         res.set_cookie('aita', 'WEB-' + secrets.token_urlsafe(24), max_age=63072000, httponly=True, samesite='Lax')
     return res
@@ -119,8 +131,10 @@ def order():
     with lock:
         oid = db.execute('insert into orders(token,plan,amount,key,status) values(?,?,?,?,?)',
                          (token, data['plan'], amount, old, 'new')).lastrowid
+    domain = ENV('RAILWAY_PUBLIC_DOMAIN')
+    base = ENV('BASE_URL') or ('https://' + domain if domain else request.host_url)
     url = 'https://my.click.uz/services/pay?' + urlencode(dict(service_id=ENV('CLICK_SERVICE_ID'),
-        merchant_id=ENV('CLICK_MERCHANT_ID'), amount=amount, transaction_param=oid, return_url=ENV('BASE_URL')))
+        merchant_id=ENV('CLICK_MERCHANT_ID'), amount=amount, transaction_param=oid, return_url=base))
     return jsonify(id=oid, token=token, url=url)
 
 @app.get('/api/order/<int:oid>')
@@ -170,4 +184,4 @@ def click(step):
     return reply(0)
 
 if __name__ == '__main__':
-    app.run('127.0.0.1', 5000)
+    app.run('0.0.0.0', int(ENV('PORT') or 5000))

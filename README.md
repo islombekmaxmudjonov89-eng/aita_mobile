@@ -7,4 +7,6 @@
 
 Tunnel yoki nginx ortida `.env` ga `PROXY=1` qo‘shing.
 
+`.env` faqat lokal uchun va majburiy emas. Serverda (Railway) shu nomlarni env variable qilib kiriting; `PORT` ni Railway o‘zi beradi.
+
 `.env` va `aita.db` faylini hech kimga bermang, GitHub ga yuklamang.
