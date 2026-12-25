@@ -50,7 +50,7 @@ def handle_preflight():
             res.headers['Access-Control-Allow-Origin'] = origin
             res.headers['Access-Control-Allow-Credentials'] = 'true'
             res.headers['Access-Control-Allow-Methods'] = 'GET,POST,OPTIONS'
-            res.headers['Access-Control-Allow-Headers'] = 'Content-Type,X-API-Key'
+            res.headers['Access-Control-Allow-Headers'] = 'Content-Type,X-API-Key,X-Web-Id'
             res.headers['Vary'] = 'Origin'
         return res
 
@@ -68,6 +68,9 @@ if ENV('PROXY') == '1':   # tunnel yoki nginx ortida haqiqiy IP
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1)
 
 def web_id():
+    h = request.headers.get('X-Web-Id', '').strip()
+    if h.startswith('WEB-') and len(h) <= 80:
+        return h
     v = request.cookies.get('aita', '')
     return v if v.startswith('WEB-') else ''
 
@@ -81,9 +84,10 @@ def home():
 
 @app.get('/api/me')
 def me():
-    row = one('select expires from keys where key=?', web_id())
+    wid = web_id()
+    row = one('select expires from keys where key=?', wid) if wid else None
     day = time.strftime('%Y-%m-%d')
-    n = max(used(day, web_id()), used(day, 'ip:' + request.remote_addr))
+    n = max(used(day, wid) if wid else 0, used(day, 'ip:' + request.remote_addr))
     return jsonify(expires=row[0] if row else None, active=bool(row and row[0] > time.time()),
                    left=max(0, WEB_DAY - n))
 
@@ -103,7 +107,7 @@ def analyze():
     key = request.headers.get('X-API-Key', '')
     web = not key
     if web: key = web_id()
-    if not key: return fail('Sahifani yangilang (cookie yoqilgan bo‘lsin).', 401)
+    if not key: return fail('Sahifani yangilang (ID topilmadi).', 401)
     row = one('select expires,ip from keys where key=?', key)
     if not web and (not row or row[0] is None or not key.startswith('AITA-')): return fail('API key noto‘g‘ri.', 401)
     paid = bool(row and row[0] is not None)
