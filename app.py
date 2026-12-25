@@ -86,7 +86,8 @@ def used(day, key):
 
 @app.get('/')
 def home():
-    if os.path.isfile(os.path.join(app.static_folder, 'index.html')):
+    static_index = os.path.join(app.static_folder or os.path.join(HERE, 'static'), 'index.html')
+    if os.path.isfile(static_index):
         res = app.send_static_file('index.html')
     else:
         res = jsonify(status='ok', service='AITA API')
